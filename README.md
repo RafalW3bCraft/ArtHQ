@@ -72,6 +72,7 @@ pnpm audit --audit-level=high
 pnpm verify:services --require-ai
 SITE_URL=https://arthq-tech.web.app pnpm verify:services --site-only
 SITE_URL=https://arthq-tech.web.app pnpm verify:services --site-only --require-google
+MONITORING_PROJECT_ID=arthq-tech SITE_URL=https://arthq-tech.web.app pnpm monitoring:configure
 docker build -t arthq-runtime:local .
 docker run --rm arthq-runtime:local scripts/smoke-image.mjs
 ```
@@ -88,6 +89,11 @@ CI also scans the production container with a pinned, checksum-verified Trivy
 release and rejects high/critical findings. Runtime image digests are pinned in
 the Dockerfile; update them with a fresh vulnerability scan and runtime smoke
 check. The container runs without a shell or package manager as UID 65532.
+
+Monitoring setup requires authorized ADC. It maintains HTTPS/JSON health and
+readiness checks and console incident policies. Add and test owner-approved
+notification channels in Cloud Monitoring to receive alerts; the script does not
+select recipients or send messages.
 
 ## Deployment
 
@@ -154,3 +160,6 @@ firebase deploy --project arthq-tech --only hosting
 Deploying Hosting alone does not deploy the Express server. Verify that API
 routes return JSON (not the frontend HTML) after deployment. Publishing content,
 approving business policies and enabling payments remain separate admin actions.
+
+
+The [launch-offer market comparison](docs/market-analysis.md) records sourced competitor prices, ArtHQ’s scope/pricing assumptions and the three published website/app offers. [The catalogue snapshot](docs/offers/launch-packages.json) is reference data, not an automatic startup seed. Manage current offers in Admin → Packages; the public Services page, Geraki and booking use those saved records.

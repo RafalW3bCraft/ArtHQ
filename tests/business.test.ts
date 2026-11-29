@@ -8,56 +8,13 @@ import {
   type BusinessSettings,
   type ProjectOrder,
 } from "../shared/business";
-import type { BusinessStore, RecordData } from "../server/business-store";
+import { MemoryStore } from "./helpers/store";
 import {
   recordPayment,
   recordRefund,
   validSignature,
 } from "../server/payments";
 
-class MemoryStore implements BusinessStore {
-  data = new Map<string, RecordData>();
-  async get<T extends RecordData>(c: string, id: string): Promise<T | null> {
-    return structuredClone(this.data.get(`${c}/${id}`) || null) as T | null;
-  }
-  async list<T extends RecordData>(
-    c: string,
-    field?: string,
-    value?: unknown,
-  ): Promise<T[]> {
-    return [...this.data.entries()]
-      .filter(
-        ([key, v]) => key.startsWith(`${c}/`) && (!field || v[field] === value),
-      )
-      .map(([, v]) => structuredClone(v)) as T[];
-  }
-  async put<T extends RecordData>(c: string, id: string, value: T) {
-    this.data.set(`${c}/${id}`, structuredClone(value));
-  }
-  async page<T extends RecordData>(c: string, afterId?: string) {
-    const all = (await this.list<T>(c))
-      .sort((a, b) => a.id.localeCompare(b.id))
-      .filter((item) => !afterId || item.id > afterId);
-    return {
-      items: all.slice(0, 100),
-      nextCursor: all.length > 100 ? all[99].id : null,
-    };
-  }
-  async remove(c: string, id: string) {
-    this.data.delete(`${c}/${id}`);
-  }
-  async change<T extends RecordData>(
-    c: string,
-    id: string,
-    fn: (v: T | null) => T,
-  ) {
-    const next = fn(
-      structuredClone(this.data.get(`${c}/${id}`) || null) as T | null,
-    );
-    this.data.set(`${c}/${id}`, structuredClone(next));
-    return structuredClone(next);
-  }
-}
 const settings: BusinessSettings = {
   ...defaultSettings,
   packages: [
@@ -430,6 +387,14 @@ describe("Business API access and publishing", () => {
 });
 
 describe("Booking and milestone integrity", () => {
+  it.each([["rzp_test_demo", "test"], ["rzp_live_demo", "live"], ["", null]])("reports the payment mode without exposing credentials (%s)", async (key, mode) => {
+    vi.stubEnv("RAZORPAY_KEY_ID", key || "");
+    const response = await request(app).get("/api/site");
+    expect(response.body.paymentMode).toBe(mode);
+    expect(response.text).not.toContain("test-secret");
+    expect(response.text).not.toContain("webhook-secret");
+    expect(response.text).not.toContain("rzp_");
+  });
   it("requires sign-in and a published package", async () => {
     expect((await request(app).post("/api/orders").send(brief)).status).toBe(
       401,
@@ -756,6 +721,54 @@ describe("Geraki and community boundaries", () => {
 });
 
 describe("Payment recovery and refunds", () => {
+  it("does not open checkout if a project is cancelled while its provider order is being created", async () => {
+    const o = await order();
+    provider.mockImplementation(async () => {
+      await store.change<ProjectOrder>("orders", o.id, current => ({ ...current!, status: "cancelled" }));
+      return { id: "order_cancelled", amount: 50000, currency: "INR" };
+    });
+    expect((await clientPost(`/api/orders/${o.id}/pay/booking`, {})).status).toBe(409);
+    expect(await store.get("payment_orders", "order_cancelled")).toMatchObject({ orderId: o.id, stage: "booking" });
+    expect((await store.get<ProjectOrder>("orders", o.id))?.status).toBe("cancelled");
+  });
+  it.each([false, true])("preserves a reconciled capture when creation later finishes (timeout: %s)", async (timeout) => {
+    const o = await order();
+    const remote = {
+      id: "order_recovered", amount: 50000, currency: "INR",
+      notes: { project_order: o.id, stage: "booking" },
+    };
+    provider.mockImplementation(async (path: string) => {
+      if (path === "orders") {
+        const recovered = await request(app)
+          .post(`/api/admin/orders/${o.id}/reconcile`)
+          .set("Authorization", "Bearer admin")
+          .send({ stage: "booking", providerOrderId: remote.id });
+        expect(recovered.status).toBe(200);
+        if (timeout) throw new Error("Provider response timed out after capture");
+        return remote;
+      }
+      if (path.endsWith("/payments")) return { items: [{
+        id: "pay_recovered", order_id: remote.id,
+        amount: 50000, currency: "INR", status: "captured",
+      }] };
+      return remote;
+    });
+    await clientPost(`/api/orders/${o.id}/pay/booking`, {});
+    expect((await store.get<ProjectOrder>("orders", o.id))?.payments.booking)
+      .toMatchObject({ state: "paid", paymentId: "pay_recovered", providerOrderId: remote.id });
+  });
+  it("does not leave a reference behind when reconciliation conflicts with an existing provider order", async () => {
+    const o = await paidBooking();
+    provider.mockImplementation(async (path: string) => path.endsWith("/payments")
+      ? { items: [] }
+      : { id: "order_conflict", amount: 50000, currency: "INR", notes: { project_order: o.id, stage: "booking" } });
+    const response = await request(app)
+      .post(`/api/admin/orders/${o.id}/reconcile`)
+      .set("Authorization", "Bearer admin")
+      .send({ stage: "booking", providerOrderId: "order_conflict" });
+    expect(response.status).toBe(409);
+    expect(await store.get("payment_orders", "order_conflict")).toBeNull();
+  });
   it("keeps the first payment payable at the lowest supported quote", () => {
     expect(milestoneAmounts(170000, true).approval).toBe(1000);
     expect(() => milestoneAmounts(166667, true)).toThrow();

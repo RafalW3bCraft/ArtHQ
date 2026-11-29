@@ -8,6 +8,13 @@ export const paymentsConfigured = () =>
       process.env.RAZORPAY_KEY_SECRET &&
       process.env.RAZORPAY_WEBHOOK_SECRET,
   );
+export function paymentMode(): "test" | "live" | null {
+  if (!paymentsConfigured()) return null;
+  const key = process.env.RAZORPAY_KEY_ID?.trim();
+  if (key?.startsWith("rzp_test_")) return "test";
+  if (key?.startsWith("rzp_live_")) return "live";
+  return null;
+}
 export function validSignature(
   value: string,
   signature: string,

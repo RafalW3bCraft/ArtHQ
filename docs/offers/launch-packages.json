@@ -1,0 +1,63 @@
+[
+  {
+    "id": "starter-website",
+    "name": "Starter Website · Tier 1",
+    "serviceId": "websites",
+    "description": "A focused website for an independent professional or small local business. One-time starting project price; final scope, delivery date and any applicable tax are agreed before approval. Domain, hosting and paid services are separate.",
+    "includes": [
+      "Up to 3 English pages using one agreed visual direction",
+      "Responsive layouts for mobile, tablet and desktop",
+      "One enquiry form and a WhatsApp contact link",
+      "Page titles, descriptions and an XML sitemap",
+      "One consolidated round of design/content revisions",
+      "Deployment and source-code handover to your account",
+      "14 days of fixes for defects within the agreed scope",
+      "Planning estimate: 7–10 working days after content and scope approval",
+      "Client supplies approved text, images and branding",
+      "No customer accounts, online store or custom admin panel"
+    ],
+    "priceINR": 9999,
+    "published": true
+  },
+  {
+    "id": "business-storefront",
+    "name": "Business Storefront",
+    "serviceId": "websites",
+    "description": "An editable business website or small online shop on an agreed existing platform. One-time starting project price; final scope, delivery date and any applicable tax are agreed before approval. Platform, hosting, domain and gateway charges are separate.",
+    "includes": [
+      "Up to 6 English pages with an editable content area",
+      "One catalogue of up to 20 client-supplied products",
+      "One existing commerce platform and one payment gateway setup",
+      "One standard shipping configuration; provider approval is required",
+      "Responsive layout, enquiry form and basic search metadata",
+      "Two consolidated revision rounds within the agreed scope",
+      "One handover session and client-owned provider accounts",
+      "14 days of fixes for defects within the agreed scope",
+      "Planning estimate: 3–4 weeks after content and scope approval",
+      "No marketplace, custom inventory/ERP or native mobile apps"
+    ],
+    "priceINR": 29999,
+    "published": true
+  },
+  {
+    "id": "web-app-starter",
+    "name": "Web App Starter",
+    "serviceId": "apps",
+    "description": "A browser-based MVP for one business workflow, such as a booking portal or internal dashboard. One-time starting project price; final scope, delivery date and any applicable tax are agreed before approval. Cloud, email, API and payment-provider usage are separate.",
+    "includes": [
+      "One agreed workflow with up to 5 primary screens",
+      "Email sign-in and up to 2 user roles",
+      "One data model with create, read, update and delete operations",
+      "One dashboard with search and basic filtering",
+      "Server-side validation and role/ownership checks",
+      "Responsive browser UI; no native app-store build",
+      "Two consolidated revision rounds within the agreed scope",
+      "Staging, deployment and source-code handover",
+      "30 days of fixes for defects within the agreed scope",
+      "Planning estimate: 5–7 weeks after workflow and scope approval",
+      "No multi-tenant SaaS billing, complex integrations or AI model training"
+    ],
+    "priceINR": 74999,
+    "published": true
+  }
+]

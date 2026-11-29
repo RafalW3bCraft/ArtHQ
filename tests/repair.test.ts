@@ -62,6 +62,12 @@ async function topicJob(server = app()) {
   return { server, topic: topic.body, job: result.body.jobs[0] };
 }
 describe("runtime and authorization repairs", () => {
+  it("permits the same-site Firebase helper without weakening opener or frame-ancestor protection", async () => {
+    const response = await request(app()).get("/api/health");
+    expect(response.headers["content-security-policy"]).toContain("frame-src 'self' https://*.firebaseapp.com");
+    expect(response.headers["content-security-policy"]).toContain("frame-ancestors 'none'");
+    expect(response.headers["cross-origin-opener-policy"]).toBe("same-origin-allow-popups");
+  });
   it("returns JSON on rate limiting and never echoes malformed request content", async () => {
     const server = app();
     let result;

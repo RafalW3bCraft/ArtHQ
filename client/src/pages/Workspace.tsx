@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { Link, useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import {
@@ -16,11 +16,15 @@ import {
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   signInWithPopup,
+  linkWithPopup,
+  signInWithRedirect,
+  linkWithRedirect,
+  reload,
   sendPasswordResetEmail,
   sendEmailVerification,
   updateProfile,
 } from "firebase/auth";
-import { auth, googleProvider, googleSignInEnabled } from "@/lib/firebase";
+import { auth, googleProvider, googleSignInEnabled, googleRedirectAvailable } from "@/lib/firebase";
 import { useAuth } from "@/hooks/useAuth";
 import { api, send, queryClient } from "@/lib/queryClient";
 import { Intro, Notice, PageTitle, useSite } from "@/components/business/Shell";
@@ -32,6 +36,9 @@ import {
 } from "@shared/catalog";
 import { usePaged } from "@/hooks/usePaged";
 import { useGeraki } from "@/hooks/useGeraki";
+import { googleAuthError } from "@/lib/auth-errors";
+import { authDestination } from "@/lib/auth-return";
+import { finishGoogleRedirect } from "@/lib/google-redirect";
 import { GerakiChat } from "@/components/business/GerakiChat";
 export function Start() {
   const { data: site } = useSite();
@@ -41,10 +48,12 @@ export function Start() {
   const [error, setError] = useState("");
   const [booking, setBooking] = useState(false);
   const [saving, setSaving] = useState(false);
+  const requestedPackage = new URLSearchParams(window.location.search).get("package");
   const [serviceId, setServiceId] = useState<string>(
     () =>
       services.find(s => s.id === new URLSearchParams(window.location.search).get("service"))?.id || "websites",
   );
+  const bookingDestination = `/start?service=${serviceId}${requestedPackage && /^[a-z0-9-]{1,80}$/.test(requestedPackage) ? `&package=${requestedPackage}` : ""}`;
   async function submitBrief(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const f = new FormData(e.currentTarget);
@@ -142,7 +151,7 @@ export function Start() {
             </p>
             {!user ? (
               <Notice>
-                <Link href="/login?next=/start">
+                <Link href={`/login?next=${encodeURIComponent(bookingDestination)}`}>
                   Sign in or create an account
                 </Link>{" "}
                 to save your brief and manage payments. Your conversation stays
@@ -186,7 +195,7 @@ export function Start() {
                 </label>
                 <label>
                   Package discussed with Geraki
-                  <select key={serviceId} name="packageId" required defaultValue="">
+                  <select key={serviceId} name="packageId" required defaultValue={site.packages.some(p => p.published && p.serviceId === serviceId && p.id === requestedPackage) ? requestedPackage! : ""}>
                     <option value="" disabled>
                       Choose a package
                     </option>
@@ -250,6 +259,9 @@ export function Start() {
                   Final price and scope require team approval. Then: 30% / 40% /
                   30%.
                 </div>
+                {site.paymentMode === "test" && (
+                  <Notice>Test checkout: payments are simulated. No real money is charged.</Notice>
+                )}
                 <p className="preserve-lines">{site.refundPolicy}</p>
                 <label className="checkbox-label">
                   <input type="checkbox" name="consent" required />I confirm
@@ -296,6 +308,7 @@ function loadCheckout() {
 }
 export function Orders() {
   const { user, loading, logout } = useAuth();
+  const { data: site } = useSite();
   const ordersQuery = usePaged<ProjectOrder>("/api/orders", !!user, 15000);
   const { error, isPending } = ordersQuery;
   const orders = ordersQuery.items;
@@ -386,6 +399,12 @@ export function Orders() {
           </button>
         </div>
         {notice && <Notice>{notice}</Notice>}
+        {site?.paymentMode === "test" && (
+          <Notice>Test checkout: payments are simulated. No real money is charged.</Notice>
+        )}
+        {orders.length > 0 && !site?.checkoutAvailable && (
+          <Notice>Online payments are currently unavailable. Your projects are saved. <Link href="/contact">Contact the team</Link> for help.</Notice>
+        )}
         {error && <Notice error>{error.message}</Notice>}
         {isPending && <Notice>Loading your projects…</Notice>}
         {ordersQuery.hasNextPage && <button className="button outline" disabled={ordersQuery.isFetching} onClick={() => void ordersQuery.fetchNextPage()}>Load more projects</button>}
@@ -460,7 +479,7 @@ export function Orders() {
                           ["ready", "pending"].includes(p.state) && (
                             <button
                               className="button small"
-                              disabled={!!busy}
+                              disabled={!!busy || !site?.checkoutAvailable}
                               onClick={() => void pay(order, stage)}
                             >
                               {busy === `${order.id}-${stage}`
@@ -492,18 +511,33 @@ export function Orders() {
   );
 }
 export function Login() {
-  const { user } = useAuth();
+  const { user, logout } = useAuth();
   const [, navigate] = useLocation();
   const [mode, setMode] = useState<"login" | "register" | "reset">("login");
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const [failed, setFailed] = useState(false);
+  const [googleCode, setGoogleCode] = useState<string | null>(null);
+  const [redirectBusy, setRedirectBusy] = useState(googleSignInEnabled);
   const requested = new URLSearchParams(window.location.search).get("next");
-  const next =
-    requested &&
-    ["/start", "/orders", "/admin", "/community"].includes(requested)
-      ? requested
-      : "/orders";
+  const next = authDestination(requested);
+  useEffect(() => {
+    if (!auth || !googleSignInEnabled) { setRedirectBusy(false); return; }
+    let active = true;
+    finishGoogleRedirect(auth).then(async result => {
+      if (!active || !result) return;
+      if (result.operationType === "link") {
+        await reload(result.user);
+        await result.user.getIdToken(true);
+        if (active) setStatus("Google is connected to your existing ArtHQ account. You can use it next time you sign in.");
+      } else navigate(next);
+    }).catch(error => {
+      if (!active) return;
+      const feedback = googleAuthError(error);
+      setFailed(feedback.failed); setStatus(feedback.message); setGoogleCode(feedback.code);
+    }).finally(() => { if (active) setRedirectBusy(false); });
+    return () => { active = false; };
+  }, [next, navigate]);
   async function submit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!auth) return;
@@ -511,6 +545,7 @@ export function Login() {
     setBusy(true);
     setStatus("");
     setFailed(false);
+    setGoogleCode(null);
     try {
       const email = String(data.get("email"));
       const password = String(data.get("password") || "");
@@ -541,15 +576,46 @@ export function Login() {
       setBusy(false);
     }
   }
-  async function google() {
+  async function google(connect = false, redirect = false) {
     if (!auth) return;
+    if (redirect && !googleRedirectAvailable) return;
     setBusy(true);
+    setStatus("");
+    setFailed(false);
+    setGoogleCode(null);
     try {
-      await signInWithPopup(auth, googleProvider);
-      navigate(next);
+      if (connect) {
+        const current = auth.currentUser;
+        if (!current || current.uid !== user?.uid) return;
+        if (redirect) { await linkWithRedirect(current, googleProvider); return; }
+        const result = await linkWithPopup(current, googleProvider);
+        await reload(result.user);
+        await result.user.getIdToken(true);
+        setStatus("Google is connected to your existing ArtHQ account. You can use it next time you sign in.");
+      } else {
+        if (redirect) { await signInWithRedirect(auth, googleProvider); return; }
+        await signInWithPopup(auth, googleProvider);
+        navigate(next);
+      }
+    } catch (error) {
+      const feedback = googleAuthError(error);
+      setFailed(feedback.failed);
+      setStatus(feedback.message);
+      setGoogleCode(feedback.code);
+    } finally {
+      setBusy(false);
+    }
+  }
+  async function changeAccount() {
+    setBusy(true);
+    setStatus("");
+    setGoogleCode(null);
+    setFailed(false);
+    try {
+      await logout();
     } catch {
       setFailed(true);
-      setStatus("Google sign-in could not finish. Please try email sign-in.");
+      setStatus("Sign-out could not finish. Please try again.");
     } finally {
       setBusy(false);
     }
@@ -578,6 +644,14 @@ export function Login() {
             <Link className="button" href={next}>
               Continue <ArrowRight size={17} />
             </Link>
+            {googleSignInEnabled && !user.providerData.some(provider => provider.providerId === "google.com") && (
+              <button className="button outline full-width" disabled={busy || redirectBusy} onClick={() => void google(true)}>
+                {busy ? "One moment…" : "Connect Google"}
+              </button>
+            )}
+            <button className="text-link" disabled={busy} onClick={() => void changeAccount()}>
+              Sign out to use a different account
+            </button>
           </>
         ) : (
           <>
@@ -616,7 +690,7 @@ export function Login() {
                   />
                 </label>
               )}
-              <button disabled={busy} className="button">
+              <button disabled={busy || redirectBusy} className="button">
                 {busy
                   ? "One moment…"
                   : mode === "register"
@@ -630,7 +704,7 @@ export function Login() {
             {mode !== "reset" && googleSignInEnabled && (
               <button
                 className="button outline full-width"
-                disabled={busy}
+                disabled={busy || redirectBusy}
                 onClick={() => void google()}
               >
                 Continue with Google
@@ -651,6 +725,12 @@ export function Login() {
           </>
         )}
         {status && <Notice error={failed}>{status}</Notice>}
+        {googleCode && <p className="fine-print">Sign-in reference: {googleCode}</p>}
+        {googleRedirectAvailable && ["auth/popup-closed-by-user", "auth/popup-blocked", "auth/web-storage-unsupported"].includes(googleCode || "") && (
+          <button className="button outline full-width" disabled={busy || redirectBusy} onClick={() => void google(!!user, true)}>
+            {user ? "Connect Google without a popup" : "Use full-page Google sign-in"}
+          </button>
+        )}
         <p className="fine-print">
           By continuing, you agree to our <Link href="/terms">terms</Link> and{" "}
           <Link href="/privacy">privacy policy</Link>.

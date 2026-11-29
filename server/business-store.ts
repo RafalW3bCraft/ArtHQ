@@ -3,11 +3,13 @@ import { homedir } from "node:os";
 import { adminDb } from "./firebase-admin";
 import { FieldPath, type Transaction } from "firebase-admin/firestore";
 import { createHash } from "node:crypto";
-import type { Content } from "../shared/business";
+import type { Content, PaymentStage, ProjectOrder } from "../shared/business";
+import { linkPaymentOrder, type PaymentOrderReference, type ProviderOrder } from "./payment-state";
 import type { GenerationJob } from "../shared/generation";
 
 export type RecordData = Record<string, any> & { id: string };
 export interface BusinessStore {
+  attachPaymentOrder(projectId: string, stage: PaymentStage, remote: ProviderOrder): Promise<ProjectOrder>;
   get<T extends RecordData>(collection: string, id: string): Promise<T | null>;
   list<T extends RecordData>(
     collection: string,
@@ -93,6 +95,24 @@ async function uniqueSlug(
   return () => transaction.set(reservation, { ownerId: id, slug: data.slug });
 }
 export const businessStore: BusinessStore = {
+  async attachPaymentOrder(projectId, stage, remote) {
+    ready();
+    return adminDb.runTransaction(async (transaction) => {
+      const orderRef = adminDb.collection("orders").doc(projectId);
+      const paymentRef = adminDb.collection("payment_orders").doc(remote.id);
+      const [orderDoc, paymentDoc] = await Promise.all([
+        transaction.get(orderRef), transaction.get(paymentRef),
+      ]);
+      const order = linkPaymentOrder(
+        orderDoc.exists ? orderDoc.data() as ProjectOrder : null,
+        paymentDoc.exists ? paymentDoc.data() as PaymentOrderReference : null,
+        projectId, stage, remote,
+      );
+      transaction.set(orderRef, order);
+      transaction.set(paymentRef, { id: remote.id, orderId: projectId, stage });
+      return order;
+    });
+  },
   async get<T extends RecordData>(collection: string, id: string) {
     ready();
     const doc = await adminDb.collection(collection).doc(id).get();

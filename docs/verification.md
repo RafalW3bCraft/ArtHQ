@@ -1,69 +1,95 @@
 # ArtHQ verification and activation status
 
-Verified on 27 November 2026. The website, administrator access, Google provider configuration, Geraki API, reviewed article publication and manual feed-to-draft pipeline are deployed. Payment activation remains pending secure test credentials and approved business settings. A successful Google account sign-in still requires the account owner to complete the popup.
+Production audit: **68/100, risky for a paid launch**, because the deployed payment capture/refund journey has not yet passed end to end. The public website, reviewed publishing, Geraki, Google callback repair and three scoped offers are deployed. **Checkout is enabled in Razorpay test mode.** This is not live-payment activation or an assertion that every external acceptance check is complete.
 
-## Local and integration results
+Verified on 28 November 2026 using ECC production audit, security review, browser QA, market research and verification workflows. Source and private data were not uploaded to a third-party audit service. The Chrome MCP browser was unavailable; Playwright used the installed Chromium override.
+
+## Latest changes and results
+
+The owner saved the approved business address/refund policy and approval flag. `/api/site` now reports `checkoutAvailable: true`, `paymentMode: "test"`, and three published packages. Runtime Secret Manager values match the local test credentials; Razorpay’s Orders API accepts them with HTTP 200. There is no separate frontend checkout switch.
+
+The owner delegated creation of three website/app offers following market research. [The evidence and pricing assumptions](market-analysis.md) distinguish platform subscriptions from one-time implementation fees. The published Starter Website (₹9,999), Business Storefront (₹29,999) and Web App Starter (₹74,999) use the existing administrator settings API. The publication preserved the saved address, policies, approval, booking-credit setting and contact email. [The catalogue snapshot](offers/launch-packages.json) is reference data, not a startup seed.
+
+The public Services section, Geraki and booking read the same saved packages. An anonymous customer’s chosen offer/service now survives sign-in; the reproduced login handoff previously dropped it. A strict helper rejects external/malformed/duplicate return targets and validates bounded booking parameters. Preselection requires a matching published offer. A real MiniMax M3 reply returned all three current starting prices without thinking output. An accessibility check exposed a pre-existing Services heading gap; an intermediate heading now supplies the correct hierarchy.
+
+A reproduced admin defect caused package saves to publish unsubmitted Settings edits; overview refreshes could also discard those edits. Settings drafts now survive refreshes and failed saves, are scoped to the signed-in UID, and publish only when Save settings succeeds. Package actions use saved settings; settings saves preserve the latest packages. The form shows missing saved checkout requirements and unsaved-change guidance.
+
+## Local verification
 
 | Check | Result |
 | --- | --- |
-| Node / package manager | Node 22.23.5; pnpm 9.15.9 |
+| Runtime/tooling | Node 22.23.5; pnpm 9.15.9 |
 | TypeScript | Passed |
 | Production build | Passed; no large-chunk warning |
-| Unit and API tests | 88 passed across six files; four new cases reject truncated output, invalid JSON, invalid fields and unsafe markup before selecting the fallback article model |
-| Auth/Firestore emulator tests | Four passed, including transaction races and direct-client database denial |
-| Browser tests | All 38 passed across desktop/mobile, including generation → private draft → preview, publication changes, account states, contact recovery and retained routes |
-| Dependency audit | Zero advisories across production and development dependencies |
-| Production image scan | Zero critical/high findings; 21 medium, 12 low and two unknown package findings retained for tracking; no ignore/unfixed suppression |
-| Runtime smoke | Non-root UID 65532, startup, JSON admin denial, frontend serving and outbound TLS/certificate validation passed in Cloud Build |
-| Source review | Compared with the pre-repair archive and the now-available Git diff; no whitespace errors. Earlier audit stages preceded Git initialization |
+| Unit/API | **118 passed**, ten files; provider diagnostics, approved OAuth-host isolation, redirect-result concurrency, CSP, authorization, generation and payment regressions |
+| Auth/Firestore integration | **Nine passed** on demo emulators; account recovery/revocation, Google linking with preserved UID/claims, cross-user denial, payment and job races, milestone/refund workflow |
+| Browser regression | **All 66 passed** on desktop/mobile after the final Services heading fix; offers, prices, unpublished-offer hiding, service selection, keyboard access, error recovery and existing product journeys |
+| Offer validation | All three catalogue records passed `packageSchema`; unique IDs and valid service IDs/prices |
+| Dependency audit | Zero known advisories across installed production/development dependencies |
+| Public asset secret check | 13 files checked against the three configured server AI/payment secrets; zero matches |
+| Diff review | No whitespace errors |
 
-Razorpay responses and browser identities/APIs in the local suites are mocked. Real Firebase Auth/Firestore concurrency is tested separately in the emulators. Coverage was not instrumented; there is no standalone lint task or committed screenshot baseline.
+Browser APIs/identities and payment-provider responses in local suites are mocked. The emulator workflow uses real Firebase emulator transactions and a simulated provider, including concurrent checkout/capture replay and exact milestone arithmetic. These checks do not establish deployed provider capture, refund or real email delivery. Coverage and Core Web Vitals were not measured; there is no standalone lint task or committed screenshot baseline. Visual regression remains INCONCLUSIVE; representative screenshots and axe checks do not establish full accessibility conformance.
 
-## Current deployed release
+## Current releases and recovery
 
-| Surface | Version |
+| Surface | Current | Previous |
+| --- | --- | --- |
+| Firebase Hosting | `5d7711811932f683`, 28 Nov 08:07 UTC; offer selection retained through authentication | `18eaa569cf293a1e`, 07:53 UTC; public offers and safe nonce recovery |
+| Cloud Run | `rafalwebcraft-api-00007-gvj`, `asia-south1` | `rafalwebcraft-api-00006-dgd` |
+| Backend build | `8ef0f7b9-d859-4170-897d-c09bb85bdc3b` | Earlier builds retained in Cloud Build |
+| Backend image | `asia-south1-docker.pkg.dev/arthq-tech/arthq/api:cb8c006c5c694faa` | Previous revision retained |
+
+Hosting serves https://arthq-tech.web.app and https://arthq.tech; API forwarding still targets the existing backend. These frontend releases require no new API. The backend image’s fallback frontend predates the latest Hosting UI; Firebase Hosting is the canonical website. Existing content/settings were backed up before release and offer publication, including a separate snapshot after the owner saved approved policies. No order, article or policy migration was required.
+
+Restore the previous Hosting version through release history while retaining `/api/**` forwarding. Rebuild with an empty same-origin host list only if reverting that auth configuration; retain existing OAuth client credentials and registered callbacks. Backend rollback, queue controls, secrets and incident procedures are in [operations](operations.md). Published offers can be unpublished through Admin → Packages without altering existing orders.
+
+The unchanged backend image previously passed non-root startup, JSON authorization denial, frontend/TLS smoke checks and an image gate with zero high/critical findings. Its retained findings are 21 medium, 12 low and two unknown package findings; no severity suppression was used. This frontend release did not build or rescan a new container. See [the container audit](container-audit.md).
+
+## Deployed Google acceptance
+
+The original cross-domain Chromium callback loss was reproduced, rather than inferred from popup opening. Both replacement callback URIs are now registered with the project’s OAuth client, and only the two approved HTTPS hosts select same-origin Firebase helpers. Hosting CSP permits the helper while retaining frame denial for application pages and `same-origin-allow-popups`.
+
+- Fresh Google authorization checks accept both exact production callback URIs without `redirect_uri_mismatch`.
+- Deployed controlled popup probes on both domains deliver a deliberately invalid OAuth code to Firebase and receive rejection; both report first-party helper storage and successful callback delivery.
+- Four popup/cancellation checks at widths 375/1440 on both domains passed with recovery controls, safe references, no page/CSP errors, no axe violations and no overflow on release `8c2d45ac5a723932`.
+- Full-page recovery on the final release also passes on **both domains**: provider acceptance, same-origin helper, callback delivery, return to `/login`, and safe rejection guidance. One deliberate invalid-code path produces `auth/missing-or-invalid-nonce`; that known failure now has a safe recovery message. Nonce/state validation was not bypassed.
+- On final release `5d7711811932f683`, a further real full-page callback probe on `arthq-tech.web.app` retained the selected app service/package in its return URL and showed safe rejection of the invalid code. Both domains also passed anonymous offer → login context checks at widths 375/1440.
+- Firebase administration independently confirms the selected owner UID `3WS0M7DrwTVs3TmkQYZet9d3d4l2` has a verified email, `google.com` linkage and its administrator claim. The owner completed the real account interaction. Agent probes used no Google password or valid provider credential and do not substitute for the owner’s sign-in/sign-out acceptance.
+
+[The Google debugging record](google-sign-in-debug.md) retains reproduction, browser-dependent behavior, activation and rollback details. Temporary operator signing access was removed after session creation; session credentials were held only in memory during checks and were not saved in repository files. Operator browser/process sessions were closed after verification.
+
+## Other deployed acceptance
+
+| Area | Evidence |
 | --- | --- |
-| Hosting | https://arthq-tech.web.app; release `f85811e039b65f8b` |
-| Backend | Cloud Run `rafalwebcraft-api`, `asia-south1`; revision `rafalwebcraft-api-00004-4x4` |
-| Build | Cloud Build `658ef8de-d592-406c-b4ee-84de1d190380` |
-| Image | `asia-south1-docker.pkg.dev/arthq-tech/arthq/api:298b23f039705b65` |
-| Previous backend | `rafalwebcraft-api-00003-cjx` (functional fallback; superseded for container security) |
-| Previous Hosting | `9b91d1b2bced0378` |
+| API forwarding | Hosted health, readiness, settings and content return successful, schema-checked JSON |
+| Administrator readiness | Storage, Featherless, Razorpay, policies, packages and generation all report configured |
+| Geraki | Both pinned models previously returned real responses; a fresh MiniMax M3 response accurately returned all three current offer prices |
+| Reviewed articles | Three reviewed generated articles remain published and reachable; [bodies/provenance](articles/README.md) retained |
+| Generation | Three topic jobs and a manually polled W3C feed candidate completed; 20 feed entries were imported |
+| Draft privacy | Attributed feed draft remains unpublished and public HTTP 404 |
+| Worker idempotency | Real authenticated duplicate Cloud Tasks delivery preserved a reviewed article byte for byte |
+| Queue | `arthq-articles`, `asia-south1`; concurrency one; at most three automatic attempts |
+| Authorization | Anonymous admin/worker calls denied; worker verifies Google OIDC caller/audience; database direct-client denial deployed |
+| Offers release acceptance | Final hosted main asset matches the local build byte for byte; three cards/prices and correct app-service links pass on both domains at 375/1440, with no axe violations, overflow, page errors or API failures |
+| Prior live browser coverage | 45 read-only route/viewport checks plus article/admin checks; no recorded missing headings, overflow, page/API errors in those sweeps |
+| Monitoring | Two HTTPS/JSON uptime checks and two incident policies; owner reports external alert-delivery acceptance. Google Cloud policies still have no attached notification channels |
 
-The public frontend is served by Firebase Hosting. The hardened backend image also includes the enabled Google frontend flag. Both build and runtime use Node 22.23.5. The deployed image passed its application/auth/frontend/TLS smoke check and a vulnerability gate before receiving traffic. See [the container vulnerability record](container-audit.md) for findings and scope.
+## Deployed payment acceptance
 
-## Deployed acceptance
+Test key authentication and matching deployed secrets pass. Earlier signed synthetic webhook checks returned 200 and forged signatures returned 400. A prior real provider order opened checkout at desktop/mobile widths and remained unpaid. Those checks establish configuration and presentation only.
 
-| Check | Result |
-| --- | --- |
-| API forwarding | Hosted health, readiness, site and content return successful, schema-checked JSON |
-| Administrator | Owner-selected UID `3WS0M7DrwTVs3TmkQYZet9d3d4l2` has `admin: true`, `role: admin`; existing unrelated claims preserved |
-| Authenticated admin | Real short-lived Firebase session accepted by the API and live admin UI; Generation checked at widths 375 and 1440 with no axe violations, overflow or page errors |
-| Google configuration | Enabled, project-owned OAuth web client and client secret present; Firebase constructs a valid Google authorization request; frontend flag enabled and deployed |
-| Google popup | Both mobile/desktop buttons reached Google's email/phone sign-in form; no provider error, CSP error, page error, axe violation or overflow. No Google account credentials were entered; completed sign-in and callback remain an owner acceptance step |
-| Published articles | Three generated private drafts reviewed, edited and published through the authenticated content API; [reviewed bodies and provenance](articles/README.md) retained |
-| Public article pages | All three present in Insights, searchable and reachable at both widths; six detail checks passed with sources, no invalid links, API/page errors, axe violations or horizontal overflow |
-| Generation | All three topic jobs completed; two used automatic retries and Kimi fallback. Reviewed publications contain 600–900 words approximately |
-| Manual feed polling | W3C Blog imported 20 newest candidates; one selected candidate completed generation on the new backend in one attempt using MiniMax M3 |
-| Feed draft privacy | Generated news draft is unpublished, retains source URL/date and returns public HTTP 404; left for administrator review |
-| Duplicate delivery | Real Cloud Tasks OIDC redelivery of a completed job preserved the reviewed publication byte for byte, repeated successfully on the hardened deployment |
-| Private Geraki | Hardened deployment returned HTTP 200 and a real MiniMax M3 reply without thinking output; both pinned models separately returned real responses |
-| Queue | `arthq-articles`, `asia-south1`; concurrency one, at most three automatic attempts |
-| Authorization | Anonymous admin requests denied; worker independently validates Google OIDC identity |
-| Hosting headers | CSP, frame denial and nosniff verified; Firebase's reserved auth iframe/handler remain available without the application's frame denial |
-| Firestore | Rules/indexes deployed; deny-direct-client rules and transactional storage retained |
+The current acceptance run created one explicitly labelled QA project through the real hosted booking form: `1705e8de-ebe5-4f71-af30-7bf5fd58d695`. It uses the published Starter offer and owner-selected account. Its ₹500 booking produced a real Razorpay **test** order and reached provider test-card authentication using documented test data and a fictional phone number. At the latest inspection the application milestone is `pending`, the provider payment is `created`, and no captured payment is recorded. No real card, phone number or real-money payment was supplied. The card flow remained at authentication; its provider frames include hCaptcha. The owner was asked to resume this same pending order in a normal browser. The automated checkout window was closed before that handoff. Do not mark this journey passed or approve/release milestones until the provider confirms capture.
 
-The earlier public route sweep covered 45 read-only page/viewport checks at widths 375, 768 and 1440, with no missing headings, overflow, page errors or API failures. Earlier live axe checks covered home, Geraki, login and contact. The additional article, administrator and Google checks above exercised the populated deployment. Automated checks and representative screenshot inspection do not establish full accessibility conformance.
+## Remaining completion evidence
 
-Runtime credentials use attached service identity and Secret Manager. Temporary operator signing access used for the explicitly authorized administrator/publication checks was removed after session creation; credentials were not saved in source or application configuration. Production content/settings backups were taken before deployment and publication.
+- Complete the real test-mode booking → signed callback/capture → approval → 40%/30% release → reconciliation/refund journey and observe actual provider webhook delivery/replay. The automated checkout remained at provider authentication; its frame inventory included an hCaptcha verification screen. A normal-browser owner test is required. A read-only diagnostic found only provider-owned unsafe-response-header warnings, not an ArtHQ CSP frame violation; the application policy was not widened to suppress those warnings. Emulator and signed-synthetic evidence is recorded separately.
+- A deployed public Geraki reply has not been exercised in this release; local moderation, delayed-reply visibility and retry tests pass. A real public-reply acceptance check remains separate from the successful private Geraki price comparison.
+- The owner reports account/email and external alert checks complete. Agent-executed real verification/reset delivery is not independently established by emulator tests. The two Google Cloud policies need attached verified channels if they are intended to deliver alerts; an external service may be the owner’s active alert path.
+- CI configuration includes types, build, unit/API, browser/emulator suites, dependency checks, runtime smoke and a pinned container scanner. A remote green CI run has not been verified in this workspace. Do not infer CI status from local results.
+- Lower-severity container findings and the absence of a committed visual baseline remain documented limits. No claim of formal accessibility/security certification is made.
+- Historical `content` and `blog_posts` collections were initially empty; no legacy articles were recovered or deleted. Existing publications and settings are retained.
+- Local ADC/service-account credentials remain absent. Local service checks fail in a controlled way; hosted checks run independently. Public Firebase browser configuration is not a server credential.
 
-## Remaining activation and evidence dependencies
-
-- **Payments:** The owner is configuring Razorpay test keys/webhook and approved address, refund terms and packages. Checkout stays disabled until configuration and real test-mode booking, milestones, capture, webhook replay, reconciliation and refunds pass. Do not infer payment readiness from mocked tests or key presence. Live payments require separate explicit activation.
-- **Google account completion:** Configuration and popup opening pass. The owner must complete Google sign-in and confirm return to the correct Firebase account; sign out/in to refresh the assigned administrator claim.
-- **Other authenticated external flows:** Real email verification/reset delivery, public community replies and full customer payment journeys were not executed against production accounts. Their local/emulator evidence is recorded in the flow inventory; do not label these external checks complete.
-- **Legacy content:** The production `content` and `blog_posts` collections were originally empty. No historical articles were recovered or deleted. Three new articles are published and a feed-generated draft is private.
-- **Local server credentials:** Public Firebase web values are configured; local ADC/service-account credentials remain absent. Default verification reports structured failure. Hosted checks can run independently using `SITE_URL=https://arthq-tech.web.app pnpm verify:services --site-only --require-google`.
-- **Lower-severity container findings:** Medium/low/unclassified package findings remain open in [the container record](container-audit.md), without fixed Debian versions in this scan. The high/critical gate passes; this is not a claim that every embedded component or vulnerability class is covered.
-
-The current release supports the public website, AI assistance and reviewed publishing. All 88 unit/API tests, type checks and four emulator tests passed again under the patched Node version; the full desktop/mobile browser suite passed 38 tests. Full business production sign-off remains conditional on the external acceptance checks above. Use [operations and recovery](operations.md) for setup, task retries, deployment and rollback, and [the flow inventory](flow-inventory.md) for route/action coverage.
+The paid production completion gate remains open until the real payment acceptance above passes. Test checkout and published offers are active; live payment credentials have not been enabled.

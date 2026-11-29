@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
 import AxeBuilder from "@axe-core/playwright";
+import { readFile } from "node:fs/promises";
 import { defaultSettings } from "../../shared/business";
 import { showcase } from "../../shared/showcase";
 test.beforeEach(async ({ page }) => {
@@ -249,7 +250,7 @@ test("homepage, service dialogs, and contact meet automated accessibility checks
 
 // These browser tests simulate identity and API responses. Server authorization and
 // payment verification are separately covered by business.test.ts.
-async function signIn(page: import("@playwright/test").Page, admin = false) {
+async function signIn(page: import("@playwright/test").Page, admin = false, returnTo?: string) {
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     sub: "browser-user",
@@ -295,11 +296,134 @@ async function signIn(page: import("@playwright/test").Page, admin = false) {
           },
     }),
   );
-  await page.goto(`/login?next=${admin ? "/admin" : "/orders"}`);
+  await page.goto(`/login?next=${encodeURIComponent(returnTo ?? (admin ? "/admin" : "/orders"))}`);
   await page.getByLabel("Email", { exact: true }).fill(payload.email);
   await page.getByLabel("Password", { exact: true }).fill("test-password");
   await page.getByRole("button", { name: "Sign in", exact: true }).click();
 }
+
+async function mockGooglePopup(page: import("@playwright/test").Page, code: string | null) {
+  await page.addInitScript(value => { (window as any).qaGoogleErrorCode = value; }, code);
+  await page.route("**/src/lib/firebase.ts*", async route => {
+    const response = await route.fetch();
+    const body = (await response.text()).replace(/export const googleRedirectAvailable = [^;]+;/, "export const googleRedirectAvailable = true;");
+    await route.fulfill({ response, body });
+  });
+  await page.route("**/node_modules/.vite/deps/firebase_auth.js*", async route => {
+    const url = new URL(route.request().url());
+    if (url.searchParams.has("qa_original")) return route.continue();
+    url.searchParams.set("qa_original", "1");
+    await route.fulfill({ contentType: "application/javascript", body: `
+      export * from ${JSON.stringify(url.pathname + url.search)};
+      export async function signInWithPopup() {
+        throw Object.assign(new Error("private provider detail"), { code: window.qaGoogleErrorCode, customData: { email: "private@example.test" } });
+      }
+      export async function linkWithPopup(user) {
+        if (window.qaGoogleErrorCode) throw { code: window.qaGoogleErrorCode };
+        window.qaGoogleLinkedUid = user.uid;
+        user.providerData.push({ providerId: "google.com", uid: "qa-google", email: user.email });
+        const originalToken = user.getIdToken.bind(user);
+        user.getIdToken = async force => { window.qaGoogleForcedRefresh = force; return originalToken(false); };
+        return { user };
+      }
+      export async function reload() {}
+      export async function signInWithRedirect() { window.qaGoogleRedirectStarted = true; }
+      export async function linkWithRedirect(user) { window.qaGoogleRedirectLinkedUid = user.uid; }
+      export async function getRedirectResult() {
+        const scenario = new URL(location.href).searchParams.get("qaRedirect");
+        if (scenario === "error") throw { code: "auth/network-request-failed", message: "private provider detail" };
+        if (scenario === "success") return { operationType: "signIn", user: { uid: "browser-user" } };
+        return null;
+      }
+    ` });
+  });
+}
+
+for (const [code, hint] of [
+  ["auth/popup-blocked", "Allow pop-ups"],
+  ["auth/unauthorized-domain", "website address"],
+  ["auth/network-request-failed", "connection"],
+  ["auth/account-exists-with-different-credential", "Connect Google"],
+]) test(`Google sign-in explains ${code} and preserves email input`, async ({ page }) => {
+  await mockGooglePopup(page, code);
+  await page.goto("/login");
+  await page.getByLabel("Email", { exact: true }).fill("entered@example.test");
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await expect(page.getByText(hint, { exact: false })).toBeVisible();
+  await expect(page.getByText(`Sign-in reference: ${code}`)).toBeVisible();
+  await expect(page.getByLabel("Email", { exact: true })).toHaveValue("entered@example.test");
+  await expect(page.getByText(/private provider detail|private@example.test/)).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "Continue with Google" })).toBeEnabled();
+});
+
+test("a cancelled Google popup can be retried without stale errors", async ({ page }) => {
+  await mockGooglePopup(page, "auth/popup-closed-by-user");
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await expect(page.getByText(/window closed/)).toBeVisible();
+  await page.evaluate(() => { (window as any).qaGoogleErrorCode = "auth/popup-blocked"; });
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  await expect(page.getByText(/Allow pop-ups/)).toBeVisible();
+  await expect(page.getByText(/window closed/)).toHaveCount(0);
+});
+
+test("a closed popup offers explicit full-page recovery without automatically redirecting", async ({ page }, testInfo) => {
+  await mockGooglePopup(page, "auth/popup-closed-by-user");
+  await page.goto("/login");
+  await page.getByRole("button", { name: "Continue with Google" }).click();
+  const recovery = page.getByRole("button", { name: "Use full-page Google sign-in" });
+  await expect(recovery).toBeVisible();
+  await expect(page.getByRole("button", { name: "Discuss your project with Geraki" })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).qaGoogleRedirectStarted)).toBeUndefined();
+  for (const width of [375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 950 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.screenshot({ path: `/tmp/arthq-google-recovery-${testInfo.project.name}-${width}.png` });
+  }
+  await page.getByRole("button", { name: "Continue with Google" }).focus();
+  for (let i = 0; i < 3; i++) await page.keyboard.press("Tab");
+  await expect(recovery).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await page.evaluate(() => (window as any).qaGoogleRedirectStarted)).toBe(true);
+});
+
+test("full-page account linking retains the signed-in identity", async ({ page }) => {
+  await mockGooglePopup(page, "auth/popup-blocked");
+  await page.route("**/api/orders", route => route.fulfill({ json: [] }));
+  await signIn(page);
+  await expect(page).toHaveURL(url => url.pathname === "/orders");
+  await page.goto("/login?next=/admin");
+  await page.getByRole("button", { name: "Connect Google", exact: true }).click();
+  await page.getByRole("button", { name: "Connect Google without a popup" }).click();
+  expect(await page.evaluate(() => (window as any).qaGoogleRedirectLinkedUid)).toBe("browser-user");
+});
+
+test("a Google redirect return completes navigation and reports safe return failures", async ({ page }) => {
+  await mockGooglePopup(page, null);
+  await page.route("**/api/orders", route => route.fulfill({ json: [] }));
+  await signIn(page);
+  await expect(page).toHaveURL(url => url.pathname === "/orders");
+  await page.goto("/login?next=/orders&qaRedirect=success");
+  await expect(page).toHaveURL(url => url.pathname === "/orders");
+  await page.goto("/login?next=/orders&qaRedirect=error");
+  await expect(page.getByText("Sign-in reference: auth/network-request-failed")).toBeVisible();
+  await expect(page.getByText("private provider detail")).toHaveCount(0);
+});
+
+test("a password account explicitly connects Google without changing identity", async ({ page }) => {
+  await mockGooglePopup(page, null);
+  await page.route("**/api/orders", route => route.fulfill({ json: [] }));
+  await signIn(page);
+  await expect(page).toHaveURL(url => url.pathname === "/orders");
+  await page.goto("/login?next=/admin");
+  await page.getByRole("button", { name: "Connect Google", exact: true }).click();
+  await expect(page.getByText(/Google is connected to your existing ArtHQ account/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Connect Google", exact: true })).toHaveCount(0);
+  expect(await page.evaluate(() => (window as any).qaGoogleLinkedUid)).toBe("browser-user");
+  expect(await page.evaluate(() => (window as any).qaGoogleForcedRefresh)).toBe(true);
+  await expect(page.getByRole("link", { name: "Continue", exact: true })).toHaveAttribute("href", "/admin");
+});
 
 test("admin can edit packages without changing their identity and save a report draft", async ({
   page,
@@ -388,6 +512,7 @@ test("signed-in client reviews a package, saves a brief, and sees the booking am
         ...defaultSettings,
         packages: [packageItem],
         checkoutAvailable: true,
+        paymentMode: "test",
         assistantAvailable: true,
         refundPolicy: "Test refund terms.",
       },
@@ -428,6 +553,7 @@ test("signed-in client reviews a package, saves a brief, and sees the booking am
   await page.getByLabel("Budget", { exact: true }).fill("₹10,000");
   await page.getByLabel("Preferred timeline").fill("Four weeks");
   await page.getByRole("checkbox").check();
+  await expect(page.getByText("Test checkout: payments are simulated. No real money is charged.")).toBeVisible();
   await page
     .getByRole("button", { name: "Save brief & continue to booking" })
     .click();
@@ -440,6 +566,19 @@ test("signed-in client reviews a package, saves a brief, and sees the booking am
   ).toBeVisible();
   expect(orders[0].brief.packageId).toBe("website");
   expect(orders[0].brief.consent).toBe(true);
+  await expect(page.getByText("Test checkout: payments are simulated. No real money is charged.")).toBeVisible();
+});
+
+test("existing projects disable payment when site checkout is unavailable", async ({ page }) => {
+  await page.route("**/api/orders", route => route.fulfill({ json: [{
+    id: "unavailable-order", clientId: "browser-user", packageName: "Existing website",
+    brief: { requirements: "A saved business website brief." }, status: "booking",
+    payments: { booking: { amount: 50000, state: "ready" } },
+  }] }));
+  await signIn(page);
+  await expect(page.getByRole("heading", { name: "Existing website" })).toBeVisible();
+  await expect(page.getByText(/Online payments are currently unavailable/)).toBeVisible();
+  await expect(page.getByRole("button", { name: "Review & pay" })).toBeDisabled();
 });
 
 test("compact chat opens in place, traps focus, retries once, and continues on the full page", async ({ page }, testInfo) => {
@@ -668,4 +807,98 @@ test("admin generates a topic draft, previews it, and keeps it unpublished", asy
   await page.getByRole("button", { name: "Preview content", exact: true }).click();
   await expect(page.getByRole("heading", { name: "Start with a goal", exact: true })).toBeVisible();
   expect(draft.published).toBe(false);
+});
+
+
+test("admin settings survive package saves and a failed save without publishing unapproved edits", async ({ page }) => {
+  const overview = {
+    settings: { ...defaultSettings, packages: [{ id: "business-site", name: "Business website", serviceId: "websites", description: "A simple business website.", includes: ["Five pages"], priceINR: 10000, published: true }] },
+    content: [], orders: [], inquiries: [], messages: [], reports: [], readiness: { storage: true, razorpay: true },
+  };
+  let failSave = false;
+  await page.route("**/api/admin/overview", route => route.fulfill({ json: overview }));
+  await page.route("**/api/admin/settings", route => {
+    if (failSave) return route.fulfill({ status: 503, json: { error: "Settings service temporarily unavailable." } });
+    overview.settings = route.request().postDataJSON();
+    return route.fulfill({ json: overview.settings });
+  });
+  await signIn(page, true);
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await page.getByRole("textbox", { name: "Business address", exact: true }).fill("Approved test correspondence address");
+  await page.getByLabel("Refund & cancellation policy", { exact: true }).fill("Approved test cancellation terms");
+  await page.getByLabel(/I confirm the business details/).check();
+  await page.getByRole("button", { name: "Packages", exact: true }).click();
+  await page.getByRole("button", { name: "Edit Business website", exact: true }).click();
+  await page.getByLabel("Name", { exact: true }).fill("Updated website package");
+  await page.getByRole("button", { name: "Save package", exact: true }).click();
+  await expect(page.getByRole("heading", { name: /Updated website package/ })).toBeVisible();
+  expect(overview.settings.termsApproved).toBe(false);
+  expect(overview.settings.businessAddress).toBe("");
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await expect(page.getByRole("textbox", { name: "Business address", exact: true })).toHaveValue("Approved test correspondence address");
+  await expect(page.getByText(/Saved checkout requirements missing:/)).toContainText("business address");
+  failSave = true;
+  await page.getByRole("button", { name: "Save settings", exact: true }).click();
+  await expect(page.getByRole("alert")).toContainText("Settings service temporarily unavailable");
+  await expect(page.getByRole("textbox", { name: "Business address", exact: true })).toHaveValue("Approved test correspondence address");
+  failSave = false;
+  await page.getByRole("button", { name: "Save settings", exact: true }).click();
+  await expect(page.getByRole("status")).toContainText("Saved.");
+  await expect(page.getByText(/Saved checkout requirements missing:/)).toHaveCount(0);
+  expect(overview.settings.termsApproved).toBe(true);
+  expect(overview.settings.packages[0].name).toBe("Updated website package");
+});
+
+test("published offers show scoped prices and lead to the correct booking service", async ({ page }, testInfo) => {
+  const offers = JSON.parse(await readFile(new URL("../../docs/offers/launch-packages.json", import.meta.url), "utf8"));
+  await page.route("**/api/site", route => route.fulfill({ json: { ...defaultSettings, packages: [...offers, { ...offers[0], id: "private-offer", name: "Unapproved offer", published: false }], checkoutAvailable: true, paymentMode: "test", assistantAvailable: true } }));
+  await page.route("**/api/orders", route => route.fulfill({ json: [] }));
+  await signIn(page);
+  await expect(page).toHaveURL(url => url.pathname === "/orders");
+  await page.goto("/services");
+  const catalogue = page.getByRole("region", { name: "A clear place to start." });
+  await expect(catalogue.getByRole("article")).toHaveCount(3);
+  await expect(catalogue.getByText("Unapproved offer")).toHaveCount(0);
+  for (const price of ["₹9,999", "₹29,999", "₹74,999"]) await expect(catalogue.getByText(price, { exact: false })).toBeVisible();
+  for (const width of [375, 768, 1440]) {
+    await page.setViewportSize({ width, height: 1000 });
+    expect(await page.evaluate(() => document.documentElement.scrollWidth > innerWidth)).toBe(false);
+    expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
+    await page.screenshot({ path: `/tmp/arthq-offers-${testInfo.project.name}-${width}.png`, fullPage: true });
+  }
+  const discuss = catalogue.getByRole("link", { name: "Discuss Web App Starter", exact: true });
+  await discuss.focus();
+  await expect(discuss).toBeFocused();
+  await page.keyboard.press("Enter");
+  await expect(page).toHaveURL(/\/start\?service=apps&package=web-app-starter$/);
+  await page.getByRole("button", { name: "Prepare my brief", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Service", exact: true })).toHaveValue("apps");
+  await page.getByLabel("Package discussed with Geraki").selectOption("web-app-starter");
+  await expect(page.getByLabel("Package discussed with Geraki")).toHaveValue("web-app-starter");
+});
+
+test("offers service failures retain the service catalogue and give a recovery path", async ({ page }) => {
+  await page.route("**/api/site", route => route.fulfill({ status: 503, json: { error: "Temporarily unavailable" } }));
+  await page.goto("/services");
+  await expect(page.getByRole("button", { name: "Learn about Websites", exact: true })).toBeVisible();
+  await expect(page.getByRole("alert")).toContainText("Project offers could not load");
+  await expect(page.getByRole("alert").getByRole("link", { name: "contact the team" })).toHaveAttribute("href", "/contact");
+});
+
+
+test("an anonymous offer choice survives email sign-in and selects the intended package", async ({ page }) => {
+  const offers = JSON.parse(await readFile(new URL("../../docs/offers/launch-packages.json", import.meta.url), "utf8"));
+  await page.route("**/api/site", route => route.fulfill({ json: { ...defaultSettings, packages: offers, checkoutAvailable: true, paymentMode: "test", assistantAvailable: true } }));
+  await page.route("**/api/orders", route => route.fulfill({ json: [] }));
+  await page.goto("/services");
+  await page.getByRole("link", { name: "Discuss Web App Starter", exact: true }).click();
+  await page.getByRole("button", { name: "Prepare my brief", exact: true }).click();
+  await page.getByRole("link", { name: "Sign in or create an account" }).click();
+  const destination = new URL(page.url()).searchParams.get("next");
+  expect(destination).toBe("/start?service=apps&package=web-app-starter");
+  await signIn(page, false, destination!);
+  await expect(page).toHaveURL(url => url.pathname === "/start" && url.searchParams.get("service") === "apps");
+  await page.getByRole("button", { name: "Prepare my brief", exact: true }).click();
+  await expect(page.getByRole("combobox", { name: "Service", exact: true })).toHaveValue("apps");
+  await expect(page.getByRole("combobox", { name: "Package discussed with Geraki" })).toHaveValue("web-app-starter");
 });

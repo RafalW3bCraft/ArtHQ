@@ -29,6 +29,7 @@ export default defineConfig({
       VITE_FIREBASE_APP_ID: "1:123:web:browser",
       VITE_FIREBASE_AUTH_DOMAIN: "demo-rafal.firebaseapp.com",
       VITE_USE_FIREBASE_EMULATOR: "false",
+      VITE_FIREBASE_GOOGLE_ENABLED: "true",
     },
   },
   projects: [

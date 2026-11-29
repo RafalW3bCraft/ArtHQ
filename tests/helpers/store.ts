@@ -1,8 +1,20 @@
 import type { BusinessStore, RecordData } from "../../server/business-store";
-import type { Content } from "../../shared/business";
+import type { Content, PaymentStage, ProjectOrder } from "../../shared/business";
+import { linkPaymentOrder, type PaymentOrderReference, type ProviderOrder } from "../../server/payment-state";
 export class MemoryStore implements BusinessStore {
   data = new Map<string, RecordData>();
   private locks = new Map<string, Promise<unknown>>();
+  async attachPaymentOrder(projectId: string, stage: PaymentStage, remote: ProviderOrder) {
+    // One synchronous critical section models the store's two-document commit.
+    const order = linkPaymentOrder(
+      structuredClone(this.data.get(`orders/${projectId}`) || null) as ProjectOrder | null,
+      structuredClone(this.data.get(`payment_orders/${remote.id}`) || null) as PaymentOrderReference | null,
+      projectId, stage, remote,
+    );
+    this.data.set(`orders/${projectId}`, structuredClone(order));
+    this.data.set(`payment_orders/${remote.id}`, { id: remote.id, orderId: projectId, stage });
+    return structuredClone(order);
+  }
   async get<T extends RecordData>(c: string, id: string) {
     return structuredClone(this.data.get(`${c}/${id}`) || null) as T | null;
   }

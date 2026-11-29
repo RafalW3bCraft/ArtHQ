@@ -17,6 +17,7 @@ import {
 import { askGeraki } from "./geraki";
 import {
   paymentsConfigured,
+  paymentMode,
   razorpay,
   validSignature,
   recordPayment,
@@ -114,7 +115,7 @@ export function createApplication(dependencies: Dependencies = {}) {
                   "http://localhost:*",
                 ]),
           ],
-          frameSrc: ["https://*.firebaseapp.com", "https://*.razorpay.com"],
+          frameSrc: ["'self'", "https://*.firebaseapp.com", "https://*.razorpay.com"],
           objectSrc: ["'none'"],
           frameAncestors: ["'none'"],
           upgradeInsecureRequests:
@@ -254,6 +255,7 @@ export function createApplication(dependencies: Dependencies = {}) {
       packages: settings.packages.filter((p) => p.published),
       socials: settings.socials.filter((s) => s.enabled),
       checkoutAvailable: canPay(settings),
+      paymentMode: paymentMode(),
       assistantAvailable: !!process.env.FEATHERLESS_API_KEY,
       bookingAmount: 50000,
       currency: "INR",
@@ -425,24 +427,13 @@ export function createApplication(dependencies: Dependencies = {}) {
         if (
           result.amount !== payment.amount ||
           result.currency !== "INR" ||
-          !result.id
+          typeof result.id !== "string" ||
+          !/^order_[a-zA-Z0-9]+$/.test(result.id)
         )
           return fail(502, "Payment details could not be confirmed.");
-        await store.put("payment_orders", result.id, {
-          id: result.id,
-          orderId: order.id,
-          stage,
-        });
-        await store.change<ProjectOrder>("orders", order.id, (current) => {
-          if (!current) return fail(404, "Order not found");
-          current.payments[stage] = {
-            ...payment,
-            state: "pending",
-            providerOrderId: result.id,
-          };
-          current.updatedAt = time();
-          return current;
-        });
+        const linked = await store.attachPaymentOrder(order.id, stage, result);
+        if (linked.status === "cancelled" || linked.payments[stage]?.state !== "pending")
+          return fail(409, "This payment is already settled or the project was cancelled. Refresh your projects before continuing.");
         res.json({
           key: process.env.RAZORPAY_KEY_ID,
           orderId: result.id,
@@ -453,7 +444,11 @@ export function createApplication(dependencies: Dependencies = {}) {
         // An uncertain provider result must be reconciled, never blindly retried and charged twice.
         await store.change<ProjectOrder>("orders", order.id, (current) => {
           if (!current) return fail(404, "Order not found");
-          current.payments[stage]!.state = "review";
+          const currentPayment = current.payments[stage];
+          if (currentPayment?.state === "creating" && !currentPayment.providerOrderId) {
+            currentPayment.state = "review";
+            current.updatedAt = time();
+          }
           return current;
         });
         throw error;
@@ -894,28 +889,7 @@ export function createApplication(dependencies: Dependencies = {}) {
     const transactions = await provider(`orders/${providerOrderId}/payments`);
     if (!Array.isArray(transactions.items))
       return fail(502, "Payment history could not be confirmed");
-    await store.change("payment_orders", providerOrderId, (ref) => {
-      if (ref && (ref.orderId !== id || ref.stage !== stage))
-        return fail(409, "Provider order already belongs to another milestone");
-      return { id: providerOrderId, orderId: id, stage };
-    });
-    await store.change<ProjectOrder>("orders", id, (order) => {
-      if (!order || !order.payments[stage])
-        return fail(404, "Payment not found");
-      const p = order.payments[stage]!;
-      if (p.providerOrderId && p.providerOrderId !== providerOrderId)
-        return fail(
-          409,
-          "This milestone already has a different provider order",
-        );
-      if (p.amount !== remote.amount)
-        return fail(409, "Payment changed during review");
-      p.providerOrderId = providerOrderId;
-      if (["ready", "review", "creating", "pending"].includes(p.state))
-        p.state = "pending";
-      order.updatedAt = time();
-      return order;
-    });
+    await store.attachPaymentOrder(id, stage, remote);
     for (const transaction of transactions.items) {
       if (transaction.order_id !== providerOrderId)
         return fail(502, "Unexpected payment reference");

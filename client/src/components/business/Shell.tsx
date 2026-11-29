@@ -11,6 +11,7 @@ import {
 import { GerakiPopup } from "./GerakiChat";
 export type Site = BusinessSettings & {
   checkoutAvailable: boolean;
+  paymentMode: "test" | "live" | null;
   assistantAvailable: boolean;
   packages: ServicePackage[];
 };
@@ -150,7 +151,7 @@ export function Shell({ children }: { children: ReactNode }) {
           </div>
         </div>
       </footer>
-      {location !== "/start" && !location.startsWith("/admin") && (
+      {location !== "/start" && location !== "/login" && !location.startsWith("/admin") && (
         <button
           onClick={() => setChatOpen(true)}
           aria-haspopup="dialog"

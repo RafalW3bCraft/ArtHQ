@@ -1,10 +1,12 @@
 # Production container vulnerability record
 
-Scanned 27 November 2026 with Trivy 0.76.2, checksum-verified before execution. No ignore file or unfixed-vulnerability suppression was used.
+Scanned 28 November 2026 with Trivy 0.76.2, checksum-verified before execution. No ignore file or unfixed-vulnerability suppression was used.
 
-Image: `asia-south1-docker.pkg.dev/arthq-tech/arthq/api:298b23f039705b65` (Node 22.23.5, Debian 13.8).
+Image: `asia-south1-docker.pkg.dev/arthq-tech/arthq/api:cb8c006c5c694faa` (Node 22.23.5, Debian 13.8).
 
-Immutable registry reference: `asia-south1-docker.pkg.dev/arthq-tech/arthq/api@sha256:6b1d0319c84362525c39f0247407bab35c17ef7dee410a788d54b8bdea9cb0ea`.
+Immutable registry reference: `asia-south1-docker.pkg.dev/arthq-tech/arthq/api@sha256:15377211b12099d96ef5d36323d0475137b53884fa6aee0583c331b0a5579f37`.
+
+Cloud Build `8ef0f7b9-d859-4170-897d-c09bb85bdc3b` passed build and runtime smoke steps before scanning and deployment to revision `rafalwebcraft-api-00007-gvj`. The previous hardened image `99c001135ffc00ef` also passed the same severity gate; the test-checkout changes affect application code, not the pinned runtime base. Secret values were injected only after the image build through Cloud Run Secret Manager references.
 
 | Severity | Package findings |
 | --- | --- |
@@ -14,7 +16,7 @@ Immutable registry reference: `asia-south1-docker.pkg.dev/arthq-tech/arthq/api@s
 | LOW | 12 |
 | UNKNOWN | 2 |
 
-The previous image reported one critical and 48 high package findings, including unused OS utilities and the bundled npm toolchain. The new final image contains no shell or package manager. It uses pinned Distroless base-nossl plus the Node binary and its loaded C++ libraries, with their package inventory and licenses retained. Its runtime smoke check passed application startup, anonymous admin denial, frontend serving, outbound TLS/certificate validation and UID 65532 execution.
+The original slim image reported one critical and 48 high package findings, including unused OS utilities and the bundled npm toolchain. The new final image contains no shell or package manager. It uses pinned Distroless base-nossl plus the Node binary and its loaded C++ libraries, with their package inventory and licenses retained. Its runtime smoke check passed application startup, anonymous admin denial, frontend serving, outbound TLS/certificate validation and UID 65532 execution.
 
 The counts above are package findings, not distinct CVEs: GCC source issues appear against multiple related packages. Remaining findings have no fixed Debian version in this scan. They remain open for upstream tracking; this record does not assert they are all unreachable. Update base digests and repeat the scan when fixes are released. CI rejects any new high/critical findings.
 

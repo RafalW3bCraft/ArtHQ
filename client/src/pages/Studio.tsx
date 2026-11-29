@@ -321,6 +321,8 @@ export function Home() {
   );
 }
 export function Services() {
+  const { data: site, isPending, error } = useSite();
+  const packages = site?.packages.filter(p => p.published) ?? [];
   return (
     <>
       <PageTitle title="Services" />
@@ -333,6 +335,7 @@ export function Services() {
             Choose a starting point. We’ll help turn it into something useful.
           </p>
         </Intro>
+        <h2 className="sr-only">Choose a service</h2>
         <ServiceGrid />
         <div className="note-row">
           <span>Something a little different?</span>
@@ -340,6 +343,28 @@ export function Services() {
             Tell us about it <ArrowUpRight size={17} />
           </Link>
         </div>
+      </section>
+      <section className="container section" aria-labelledby="offers-title">
+        <div className="section-heading">
+          <div><span className="eyebrow">PROJECT STARTING POINTS</span><h2 id="offers-title">A clear place to start.</h2></div>
+          <p>One-time starting prices. We agree the final scope and project total before work begins.</p>
+        </div>
+        {isPending && <Notice>Loading project offers…</Notice>}
+        {error && <Notice error>Project offers could not load. Please try again shortly or <Link href="/contact">contact the team</Link>.</Notice>}
+        {!isPending && !error && packages.length === 0 && <Notice>Project offers are being prepared. <Link href="/contact">Tell us what you need</Link> for a scoped proposal.</Notice>}
+        {!error && packages.length > 0 && <>
+          <div className="offer-grid">
+            {packages.map(p => <article className="offer-card" key={p.id}>
+              <span className="eyebrow">{services.find(s => s.id === p.serviceId)?.name}</span>
+              <h3>{p.name}</h3>
+              <p className="offer-price"><span>From </span>{money(p.priceINR * 100)}</p>
+              <p>{p.description}</p>
+              <ul>{p.includes.map((item, index) => <li key={index}>{item}</li>)}</ul>
+              <Link className="button outline" href={`/start?service=${encodeURIComponent(p.serviceId)}&package=${encodeURIComponent(p.id)}`} aria-label={`Discuss ${p.name}`}>Discuss this offer <ArrowUpRight size={16} /></Link>
+            </article>)}
+          </div>
+          <p className="muted">The ₹500 booking fee and 30% / 40% / 30% project milestones follow the agreed scope and <Link href="/terms">payment terms</Link>. Domain, hosting and other provider charges are separate.</p>
+        </>}
       </section>
       <CTA />
     </>

@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useState, type FormEvent } from "react";
 import { Link } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import ReactMarkdown from "react-markdown";
@@ -62,7 +62,19 @@ export default function StudioAdmin() {
   const [status, setStatus] = useState("");
   const [busy, setBusy] = useState(false);
   const [failed, setFailed] = useState(false);
-  const [settings, setSettings] = useState<BusinessSettings>(defaultSettings);
+  const [settingsDraft, setSettingsDraft] = useState<{ uid: string; value: BusinessSettings } | null>(null);
+  const settings = settingsDraft && settingsDraft.uid === user?.uid ? settingsDraft.value : data?.settings ?? defaultSettings;
+  const packages = data?.settings.packages ?? [];
+  const setSettings = (value: BusinessSettings) => {
+    if (user) setSettingsDraft({ uid: user.uid, value });
+  };
+  const missingCheckoutSettings = data ? [
+    !data.readiness.storage && "database connection",
+    !data.readiness.razorpay && "payment credentials",
+    !data.settings.businessAddress.trim() && "business address",
+    !data.settings.refundPolicy.trim() && "refund and cancellation policy",
+    !data.settings.termsApproved && "business terms approval",
+  ].filter(Boolean) : [];
   const [editor, setEditor] = useState<any>(null);
   const [preview, setPreview] = useState(false);
   const [legacyCursor, setLegacyCursor] = useState<string | null>(null);
@@ -77,9 +89,6 @@ export default function StudioAdmin() {
     order: ProjectOrder;
     stage: string;
   } | null>(null);
-  useEffect(() => {
-    if (data) setSettings(data.settings);
-  }, [data]);
   async function action(
     fn: () => Promise<unknown>,
     success: string | ((result: any) => string) = "Saved.",
@@ -128,19 +137,19 @@ export default function StudioAdmin() {
     if (!packageEditor) return;
     if (
       packageOriginalId === null &&
-      settings.packages.some((p) => p.id === packageEditor.id)
+      packages.some((p) => p.id === packageEditor.id)
     ) {
       setFailed(true);
       setStatus("That package ID already exists. Choose another.");
       return;
     }
     await action(async () => {
-      const packages = settings.packages.filter(
+      const updatedPackages = packages.filter(
         (p) => p.id !== packageOriginalId,
       );
       await send(
         "/api/admin/settings",
-        { ...settings, packages: [...packages, packageEditor] },
+        { ...data!.settings, packages: [...updatedPackages, packageEditor] },
         "PUT",
       );
       setPackageEditor(null);
@@ -383,7 +392,7 @@ export default function StudioAdmin() {
               </button>
             </div>
             <div className="admin-list">
-              {settings.packages.map((p) => (
+              {packages.map((p) => (
                 <article key={p.id}>
                   <div>
                     <span className="eyebrow">
@@ -419,8 +428,8 @@ export default function StudioAdmin() {
                             send(
                               "/api/admin/settings",
                               {
-                                ...settings,
-                                packages: settings.packages.filter(
+                                ...data.settings,
+                                packages: packages.filter(
                                   (x) => x.id !== p.id,
                                 ),
                               },
@@ -435,7 +444,7 @@ export default function StudioAdmin() {
                 </article>
               ))}
             </div>
-            {!settings.packages.length && (
+            {!packages.length && (
               <Notice>
                 No packages yet. Add your actual offers and prices; we have not
                 invented prices for your business.
@@ -667,10 +676,19 @@ export default function StudioAdmin() {
             className="form-stack admin-panel"
             onSubmit={(e) => {
               e.preventDefault();
-              void action(() => send("/api/admin/settings", settings, "PUT"));
+              void action(async () => {
+                const saved = await send<BusinessSettings>("/api/admin/settings", { ...settings, packages }, "PUT");
+                queryClient.setQueryData<Overview>(["/api/admin/overview", user.uid], previous => previous ? { ...previous, settings: saved } : previous);
+                setSettingsDraft(null);
+              });
             }}
           >
             <h2>Business details & policies</h2>
+            {missingCheckoutSettings.length > 0 && (
+              <p className="notice">Saved checkout requirements missing: {missingCheckoutSettings.join(", ")}. Complete these fields and select Save settings.</p>
+            )}
+            {!packages.some(p => p.published) && <p className="muted">No published packages. Add your approved offers under Packages so customers can submit a booking.</p>}
+            {settingsDraft?.uid === user.uid && <p className="muted">You have unsaved settings. Select Save settings to publish these changes.</p>}
             <label>
               Contact email
               <input
